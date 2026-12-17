@@ -20,8 +20,11 @@ Role Variables
       - mount_point: /mnt/storage
         label: example-storage
         fstype: ext4
+      - mount_point: /media/data
+        uuid: 29c727fe-9dc7-4301-853f-91baa51277cb
+        fstype: ext4
 
-Keys: `mount_point` (required), and at least one of `device` (a raw block device path, e.g. a hypervisor's own physical disk like `/dev/sda`) or `label` (a filesystem label, e.g. a libvirt-attached guest volume that was labeled when its filesystem was created — see `vmutti.libvirt.deploy`'s `libvirt_volumes`). `fstype` (default `ext4`), `opts` (mount options, default `defaults`), `mkfs_opts` (extra options passed through to `mkfs` verbatim, e.g. `-E nodiscard` — see note below), `owner`/`group`/`mode` for the mount point directory (defaults `root`/`root`/`0755`), `create_filesystem` (default `true` — set `false` to skip filesystem creation and only mount an already-formatted drive).
+Keys: `mount_point` (required), and at least one of `device` (a raw block device path, e.g. a hypervisor's own physical disk like `/dev/sda`) `label` (a filesystem label, e.g. a libvirt-attached guest volume that was labeled when its filesystem was created — see `vmutti.libvirt.deploy`'s `libvirt_volumes`), or `uuid` (an existing filesystem's UUID, from `lsblk -f`/`blkid` — mount-only, nothing is formatted). `fstype` (default `ext4`), `opts` (mount options, default `defaults`), `mkfs_opts` (extra options passed through to `mkfs` verbatim, e.g. `-E nodiscard` — see note below), `owner`/`group`/`mode` for the mount point directory (defaults `root`/`root`/`0755`), `create_filesystem` (default `true` — set `false` to skip filesystem creation and only mount an already-formatted drive).
 
 Some NVMe drives hit a `mke2fs` bug where `mkfs.ext4` fails with `Invalid argument while trying to create journal`: the drive's `max_write_zeroes_sectors`/discard granularity is smaller than the single zero-fill request `mke2fs` issues for the journal, and the ioctl returns `EINVAL` instead of being split up. If a device hits this, set `mkfs_opts: "-E nodiscard"` on its `disk_mounts` entry to make `mke2fs` zero the journal by writing instead of via discard/zeroout.
 
@@ -34,7 +37,7 @@ For each entry in `disk_mounts`:
 
 1. Creates a filesystem on `device` (skipped if one already exists, or if only `label` is set).
 2. Ensures `mount_point` exists.
-3. Adds an `/etc/fstab` entry and mounts it (`ansible.posix.mount`, `state: mounted`), preferring `LABEL=` over the raw device path when a label is set.
+3. Adds an `/etc/fstab` entry and mounts it (`ansible.posix.mount`, `state: mounted`), preferring `UUID=`, then `LABEL=`, then the raw device path.
 
 Dependencies
 ------------

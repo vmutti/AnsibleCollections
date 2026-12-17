@@ -23,6 +23,11 @@
     - role: vmutti.users.humans
       tags: ['user_configuration']
 
+    # zfs before mount: it creates pools/datasets (and runs any one-time
+    # migrations off old disk_mounts filesystems) before mount runs.
+    - role: vmutti.storage.zfs
+      tags: ['storage', 'zfs']
+
     - role: vmutti.storage.mount
       tags: ['storage']
 

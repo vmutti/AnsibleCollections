@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+#
+# Seed configuration, written once before qbittorrent-nox's first start so
+# its downloads/incomplete paths land on /mnt/storage from the start.
+# qBittorrent rewrites this file itself from then on (WebUI credentials,
+# session ports, RSS feeds, stats, ...), so this role never re-templates it
+# once it exists - see vmutti.jellyfin.install's README before editing it by
+# hand.
+[LegalNotice]
+Accepted=true
+
+[BitTorrent]
+Session\DefaultSavePath={{ jellyfin_qbittorrent_downloads_dir }}
+Session\TempPath={{ jellyfin_qbittorrent_incomplete_dir }}
+Session\TempPathEnabled=true
+
+[Preferences]
+WebUI\Port={{ jellyfin_qbittorrent_webui_port }}

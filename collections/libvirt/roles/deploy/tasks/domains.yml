@@ -109,6 +109,19 @@
     label: "{{ libvirt_guest.name }}"
   when: libvirt_guest.image_path is defined and libvirt_guest.disk_path is defined
 
+- name: "Check for existing guest disk images on {{ libvirt_hypervisor_identifier }}"
+  ansible.builtin.stat:
+    path: "{{ libvirt_guest.disk_path }}"
+  loop: "{{ libvirt_guest_configs }}"
+  loop_control:
+    loop_var: libvirt_guest
+    label: "{{ libvirt_guest.name }}"
+  when: libvirt_guest.image_path is defined and libvirt_guest.disk_path is defined
+  register: libvirt_guest_disk_stats
+
+# Guest disk images may have diverged from the source image (the guest has
+# booted and written to its disk), so once a disk image exists at disk_path
+# it's left alone - only a missing disk image gets seeded from image_path.
 - name: "Upload guest disk images from the controller to {{ libvirt_hypervisor_identifier }}"
   ansible.builtin.copy:
     src: "{{ libvirt_guest.image_path }}"
@@ -117,8 +130,12 @@
   loop: "{{ libvirt_guest_configs }}"
   loop_control:
     loop_var: libvirt_guest
+    index_var: libvirt_guest_index
     label: "{{ libvirt_guest.name }}"
-  when: libvirt_guest.image_path is defined and libvirt_guest.disk_path is defined
+  when:
+    - libvirt_guest.image_path is defined
+    - libvirt_guest.disk_path is defined
+    - not (libvirt_guest_disk_stats.results[libvirt_guest_index].stat.exists | default(false))
 
 - name: Define libvirt guest domains
   community.libvirt.virt:

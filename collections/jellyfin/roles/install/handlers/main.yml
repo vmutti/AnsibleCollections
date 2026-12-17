@@ -1,0 +1,19 @@
+- name: restart jellyfin
+  become: true
+  systemd:
+    name: jellyfin
+    state: restarted
+
+# Must run (and be defined - handlers fire in definition order, not notify
+# order) before "restart qbittorrent-nox" below, so a changed override picks
+# up before the service restarts onto it.
+- name: reload systemd
+  become: true
+  systemd:
+    daemon_reload: true
+
+- name: restart qbittorrent-nox
+  become: true
+  systemd:
+    name: "qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service"
+    state: restarted

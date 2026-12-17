@@ -1,0 +1,133 @@
+- name: "Check whether ZFS pool {{ zfs_pool.name }} exists"
+  become: true
+  command: "zpool list -H -o name {{ zfs_pool.name }}"
+  register: zfs_pool_exists
+  failed_when: false
+  changed_when: false
+
+- name: "Set facts for ZFS pool {{ zfs_pool.name }}"
+  set_fact:
+    zfs_pool_is_new: "{{ zfs_pool_exists.rc != 0 }}"
+    zfs_pool_keyfile: "{{ (zfs_pool.encryption.keyfile | default('/etc/zfs/keys/' + zfs_pool.name + '.key')) if zfs_pool.encryption is defined else '' }}"
+
+# Encryption: a raw 32-byte key file, kept on the (encrypted) root filesystem,
+# loaded at boot by zfs-load-key-pool@<pool>.service. Losing this file means
+# losing the pool, so back it up somewhere safe.
+- name: "Manage encryption key for ZFS pool {{ zfs_pool.name }}"
+  when: zfs_pool.encryption is defined
+  block:
+    - name: "Ensure {{ zfs_pool_keyfile | dirname }} exists"
+      become: true
+      file:
+        path: "{{ zfs_pool_keyfile | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: "Check for key file {{ zfs_pool_keyfile }}"
+      become: true
+      stat:
+        path: "{{ zfs_pool_keyfile }}"
+      register: zfs_pool_keyfile_stat
+
+    - name: "Refuse to continue: pool {{ zfs_pool.name }} exists but its key file is missing"
+      fail:
+        msg: >-
+          ZFS pool {{ zfs_pool.name }} already exists but {{ zfs_pool_keyfile }}
+          does not. Restore the key file from backup; a new key cannot unlock
+          the existing pool.
+      when:
+        - not zfs_pool_is_new
+        - not zfs_pool_keyfile_stat.stat.exists
+
+    - name: "Generate key file {{ zfs_pool_keyfile }}"
+      become: true
+      shell: "umask 077 && head -c 32 /dev/urandom > {{ zfs_pool_keyfile | quote }}"
+      args:
+        creates: "{{ zfs_pool_keyfile }}"
+
+    - name: "Install ZFS key loading service"
+      become: true
+      template:
+        src: zfs-load-key-pool@.service.j2
+        dest: /etc/systemd/system/zfs-load-key-pool@.service
+        mode: "0644"
+
+    - name: "Enable ZFS key loading for pool {{ zfs_pool.name }} on boot"
+      become: true
+      systemd_service:
+        name: "zfs-load-key-pool@{{ zfs_pool.name }}.service"
+        enabled: true
+        daemon_reload: true
+
+- name: "Create ZFS pool {{ zfs_pool.name }}"
+  when: zfs_pool_is_new
+  block:
+    # A vdev with type stripe (or no type) contributes its devices bare; any
+    # other type (mirror, raidz1, raidz2, ...) is passed through as the vdev
+    # keyword in front of its devices.
+    - name: "Assemble vdev arguments for {{ zfs_pool.name }}"
+      set_fact:
+        zfs_pool_vdev_args: >-
+          {{
+            zfs_pool_vdev_args | default([])
+            + ([] if (zfs_vdev.type | default('stripe')) == 'stripe' else [zfs_vdev.type])
+            + zfs_vdev.devices
+          }}
+      loop: "{{ zfs_pool.vdevs }}"
+      loop_control:
+        loop_var: zfs_vdev
+        label: "{{ zfs_vdev.type | default('stripe') }}"
+
+    - name: "Assemble zpool create arguments for {{ zfs_pool.name }}"
+      set_fact:
+        zfs_pool_create_argv: >-
+          {{
+            ['zpool', 'create']
+            + (['-o'] | product((zfs_pool.options | default({})).items() | map('join', '=')) | flatten)
+            + (['-O'] | product((zfs_pool.properties | default({})).items() | map('join', '=')) | flatten)
+            + ((['-O', 'encryption=' + (zfs_pool.encryption.algorithm | default('aes-256-gcm')),
+                 '-O', 'keyformat=raw',
+                 '-O', 'keylocation=file://' + zfs_pool_keyfile])
+               if zfs_pool.encryption is defined else [])
+            + ((['-m', zfs_pool.mountpoint]) if zfs_pool.mountpoint is defined else [])
+            + [zfs_pool.name]
+            + zfs_pool_vdev_args
+          }}
+
+    # No -f: zpool refuses devices that look in use (existing filesystem or
+    # pool labels), which is what we want for data disks. Wipe them by hand
+    # first if they really are meant to be reused.
+    - name: "Create ZFS pool {{ zfs_pool.name }}"
+      become: true
+      command:
+        argv: "{{ zfs_pool_create_argv }}"
+
+  always:
+    - name: "Reset vdev arguments for next pool"
+      set_fact:
+        zfs_pool_vdev_args: []
+
+- name: "Manage datasets on ZFS pool {{ zfs_pool.name }}"
+  include_tasks: dataset.yml
+  loop: "{{ zfs_pool.datasets | default([]) }}"
+  loop_control:
+    loop_var: zfs_dataset
+    label: "{{ zfs_pool.name }}/{{ zfs_dataset.name }}"
+
+# Cache devices are added after datasets so that a dataset migration can first
+# free up a device that's currently mounted (e.g. an old ext4 filesystem on
+# the device that's about to become L2ARC).
+- name: "Read ZFS pool {{ zfs_pool.name }} layout"
+  become: true
+  command: "zpool status -P {{ zfs_pool.name }}"
+  register: zfs_pool_status
+  changed_when: false
+  when: zfs_pool.cache | default([]) | length > 0
+
+- name: "Add cache devices to ZFS pool {{ zfs_pool.name }}"
+  include_tasks: cache.yml
+  loop: "{{ zfs_pool.cache | default([]) | reject('in', zfs_pool_status.stdout | default('')) | list }}"
+  loop_control:
+    loop_var: zfs_cache_device

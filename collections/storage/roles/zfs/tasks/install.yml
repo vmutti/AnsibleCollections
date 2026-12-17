@@ -1,0 +1,56 @@
+# zfs-dkms/zfsutils-linux are in Debian's contrib component (CDDL vs GPL).
+- name: "Enable Debian contrib apt component for ZFS"
+  become: true
+  deb822_repository:
+    name: debian-contrib
+    types: deb
+    uris: http://deb.debian.org/debian
+    suites:
+      - "{{ ansible_facts.distribution_release }}"
+      - "{{ ansible_facts.distribution_release }}-updates"
+    components: contrib
+    signed_by: /usr/share/keyrings/debian-archive-keyring.gpg
+    state: present
+  when:
+    - zfs_enable_debian_contrib | bool
+    - ansible_facts.distribution == 'Debian'
+
+# DKMS builds the module against the running kernel's headers now, and the
+# headers metapackage keeps future kernels' headers installed so it can
+# rebuild on kernel upgrades. This can take a few minutes.
+- name: "Install ZFS packages"
+  become: true
+  apt:
+    update_cache: true
+    pkg:
+      - "linux-headers-{{ ansible_facts.kernel }}"
+      - "{{ zfs_kernel_headers_package }}"
+      - zfs-dkms
+      - zfsutils-linux
+      - rsync
+
+- name: "Load zfs kernel module"
+  become: true
+  community.general.modprobe:
+    name: zfs
+    state: present
+
+- name: "Cap ZFS ARC size on boot"
+  become: true
+  copy:
+    dest: /etc/modprobe.d/zfs-arc.conf
+    content: "options zfs zfs_arc_max={{ zfs_arc_max_bytes }}\n"
+    mode: "0644"
+  when: zfs_arc_max_bytes | int > 0
+
+- name: "Cap ZFS ARC size now"
+  become: true
+  shell: |
+    current="$(cat /sys/module/zfs/parameters/zfs_arc_max)"
+    if [ "$current" != "{{ zfs_arc_max_bytes }}" ]; then
+      echo "{{ zfs_arc_max_bytes }}" > /sys/module/zfs/parameters/zfs_arc_max
+      echo changed
+    fi
+  register: zfs_arc_max_result
+  changed_when: "'changed' in zfs_arc_max_result.stdout"
+  when: zfs_arc_max_bytes | int > 0

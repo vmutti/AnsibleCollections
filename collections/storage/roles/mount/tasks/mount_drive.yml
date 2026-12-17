@@ -26,15 +26,20 @@
     group: "{{ disk_mount.group | default('root') }}"
     mode: "{{ disk_mount.mode | default('0755') }}"
 
-# Mounting by label (rather than device path) is preferred whenever a label is
-# available, since it keeps working across guest reboots even if libvirt/the
+# Mounting by UUID or label (rather than device path) is preferred whenever
+# one is available, since it keeps working across reboots even if libvirt/the
 # kernel enumerate attached disks (/dev/vdb, /dev/sdb, ...) in a different
-# order.
+# order. UUID wins over label, label wins over device.
 - name: "Mount {{ disk_mount.mount_point }} on boot"
   become: true
   ansible.posix.mount:
     path: "{{ disk_mount.mount_point }}"
-    src: "{{ ('LABEL=' + disk_mount.label) if disk_mount.label is defined else disk_mount.device }}"
+    src: >-
+      {{
+        ('UUID=' + disk_mount.uuid) if disk_mount.uuid is defined
+        else ('LABEL=' + disk_mount.label) if disk_mount.label is defined
+        else disk_mount.device
+      }}
     fstype: "{{ disk_mount.fstype | default('ext4') }}"
     opts: "{{ disk_mount.opts | default('defaults') }}"
     state: mounted

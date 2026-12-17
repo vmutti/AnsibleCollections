@@ -1,0 +1,16 @@
+# Covers the device itself and any partitions on it.
+- name: "Check that cache device {{ zfs_cache_device }} is not mounted"
+  become: true
+  command: "lsblk -n -o MOUNTPOINTS {{ zfs_cache_device | quote }}"
+  register: zfs_cache_device_mounts
+  changed_when: false
+  failed_when: >-
+    zfs_cache_device_mounts.rc != 0
+    or (zfs_cache_device_mounts.stdout | trim | length > 0)
+
+# cache_force passes -f, which zpool needs to overwrite a device that still
+# carries an old (unmounted) filesystem signature.
+- name: "Add {{ zfs_cache_device }} as cache (L2ARC) to ZFS pool {{ zfs_pool.name }}"
+  become: true
+  command:
+    argv: "{{ ['zpool', 'add'] + (['-f'] if zfs_pool.cache_force | default(false) | bool else []) + [zfs_pool.name, 'cache', zfs_cache_device] }}"

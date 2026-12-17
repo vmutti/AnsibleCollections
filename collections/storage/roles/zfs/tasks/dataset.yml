@@ -1,0 +1,66 @@
+- name: "Set facts for dataset {{ zfs_pool.name }}/{{ zfs_dataset.name }}"
+  set_fact:
+    zfs_dataset_full_name: "{{ zfs_pool.name }}/{{ zfs_dataset.name }}"
+    zfs_dataset_properties: >-
+      {{
+        (zfs_dataset.properties | default({}))
+        | combine({'mountpoint': zfs_dataset.mountpoint} if zfs_dataset.mountpoint is defined else {})
+      }}
+
+# One-time migration: copy an existing (non-ZFS) filesystem that's mounted at
+# this dataset's mountpoint into the dataset, then take over the mountpoint.
+# Completion is recorded on the dataset itself (vmutti:migrated=yes), so this
+# only ever runs once, and is safe to re-run if it fails partway.
+- name: "Check migration state of {{ zfs_dataset_full_name }}"
+  become: true
+  command: "zfs get -H -o value vmutti:migrated {{ zfs_dataset_full_name }}"
+  register: zfs_dataset_migrated
+  failed_when: false
+  changed_when: false
+  when: zfs_dataset.migrate_from is defined
+
+- name: "Migrate existing filesystem into {{ zfs_dataset_full_name }}"
+  include_tasks: migrate.yml
+  when:
+    - zfs_dataset.migrate_from is defined
+    - zfs_dataset_migrated.rc != 0 or zfs_dataset_migrated.stdout != 'yes'
+
+# Guard against silently mounting a dataset on top of (or failing to mount
+# under) some other filesystem that's still mounted at the same path.
+- name: "Check what is mounted at {{ zfs_dataset.mountpoint }}"
+  become: true
+  command: "findmnt -n -o FSTYPE,SOURCE --mountpoint {{ zfs_dataset.mountpoint | quote }}"
+  register: zfs_dataset_current_mount
+  failed_when: false
+  changed_when: false
+  when: zfs_dataset.mountpoint is defined and zfs_dataset.mountpoint not in ['none', 'legacy']
+
+- name: "Refuse to mount {{ zfs_dataset_full_name }} over another filesystem"
+  fail:
+    msg: >-
+      {{ zfs_dataset.mountpoint }} is currently {{ zfs_dataset_current_mount.stdout }}.
+      Unmount it (and remove it from /etc/fstab / disk_mounts) first, or set
+      migrate_from on this dataset to copy its contents in.
+  when:
+    - zfs_dataset_current_mount.stdout is defined
+    - zfs_dataset_current_mount.stdout | length > 0
+    - zfs_dataset_current_mount.stdout.split()[0] != 'zfs'
+
+- name: "Ensure dataset {{ zfs_dataset_full_name }}"
+  become: true
+  community.general.zfs:
+    name: "{{ zfs_dataset_full_name }}"
+    state: present
+    extra_zfs_properties: "{{ zfs_dataset_properties }}"
+
+- name: "Set ownership of {{ zfs_dataset.mountpoint }}"
+  become: true
+  file:
+    path: "{{ zfs_dataset.mountpoint }}"
+    state: directory
+    owner: "{{ zfs_dataset.owner | default(omit) }}"
+    group: "{{ zfs_dataset.group | default(omit) }}"
+    mode: "{{ zfs_dataset.mode | default(omit) }}"
+  when:
+    - zfs_dataset.mountpoint is defined and zfs_dataset.mountpoint not in ['none', 'legacy']
+    - zfs_dataset.owner is defined or zfs_dataset.group is defined or zfs_dataset.mode is defined

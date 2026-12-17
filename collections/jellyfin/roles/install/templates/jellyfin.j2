@@ -1,0 +1,69 @@
+# {{ ansible_managed }}
+#
+# Jellyfin default configuration options
+# This is a POSIX shell fragment
+
+# Use this file to override the default configurations; add additional
+# options with JELLYFIN_ADDITIONAL_OPTS.
+
+# Under systemd, use
+#  /etc/systemd/system/jellyfin.service.d/jellyfin.service.conf
+# to override the user or this config file's location.
+
+#
+# General options
+#
+
+# Program directories
+JELLYFIN_DATA_DIR="{{ jellyfin_data_dir }}"
+JELLYFIN_CONFIG_DIR="{{ jellyfin_config_dir }}"
+JELLYFIN_LOG_DIR="{{ jellyfin_log_dir }}"
+JELLYFIN_CACHE_DIR="{{ jellyfin_cache_dir }}"
+
+# web client path, installed by the jellyfin-web package
+JELLYFIN_WEB_OPT="--webdir=/usr/share/jellyfin/web"
+
+# ffmpeg binary paths, overriding the system values
+JELLYFIN_FFMPEG_OPT="--ffmpeg=/usr/lib/jellyfin-ffmpeg/ffmpeg"
+
+# Use jemalloc2 for improved RAM usage (#11588)
+LD_PRELOAD=/usr/lib/jellyfin/libjemalloc.so
+
+# Disable glibc dynamic heap adjustment
+MALLOC_TRIM_THRESHOLD_=131072
+
+# [OPTIONAL] run Jellyfin as a headless service
+#JELLYFIN_SERVICE_OPT="--service"
+JELLYFIN_SERVICE_OPT=""
+
+# [OPTIONAL] run Jellyfin without the web app
+#JELLYFIN_NOWEBAPP_OPT="--nowebclient"
+JELLYFIN_NOWEBAPP_OPT=""
+
+# Space to add additional command line options to jellyfin (for help see ~$ jellyfin --help)
+# Under systemd, jellyfin.service's ExecStart only ever passes
+# $JELLYFIN_WEB_OPT/$JELLYFIN_FFMPEG_OPT/$JELLYFIN_SERVICE_OPT/
+# $JELLYFIN_NOWEBAPP_OPT/$JELLYFIN_ADDITIONAL_OPTS through - not the
+# JELLYFIN_*_DIR vars above directly - so --datadir/--configdir/--cachedir/
+# --logdir have to be repeated here for the redirected storage paths above to
+# actually take effect.
+JELLYFIN_ADDITIONAL_OPTS="--datadir {{ jellyfin_data_dir }} --configdir {{ jellyfin_config_dir }} --cachedir {{ jellyfin_cache_dir }} --logdir {{ jellyfin_log_dir }}"
+
+# [OPTIONAL] run Jellyfin with ASP.NET Server Garbage Collection (uses more RAM and less CPU than Workstation GC)
+# 0 = Workstation
+# 1 = Server
+#COMPlus_gcServer=1
+
+# Uncomment this option to stop Jellyfin from auto-starting during package installation; for systemd, `mask` is preferred.
+#DISABLE_JELLYFIN_AUTOSTART="yes"
+
+#
+# SysV init/Upstart options
+#
+# Note: These options are ignored by systemd; use /etc/systemd/system/jellyfin.d overrides instead.
+#
+
+# Application username
+JELLYFIN_USER="jellyfin"
+# Full application command
+JELLYFIN_ARGS="$JELLYFIN_WEB_OPT $JELLYFIN_FFMPEG_OPT $JELLYFIN_SERVICE_OPT $JELLYFIN_NOWEBAPP_OPT $JELLYFIN_ADDITIONAL_OPTS --datadir $JELLYFIN_DATA_DIR --configdir $JELLYFIN_CONFIG_DIR --logdir $JELLYFIN_LOG_DIR --cachedir $JELLYFIN_CACHE_DIR"

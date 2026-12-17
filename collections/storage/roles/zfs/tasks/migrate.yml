@@ -1,0 +1,185 @@
+# One-time migration of an existing filesystem (identified by UUID) into
+# zfs_dataset_full_name, which then takes over zfs_dataset.mountpoint.
+#
+# 1. Mount the old filesystem: it's normally already mounted at the target
+#    mountpoint; if not (e.g. a previous attempt got as far as unmounting it),
+#    it's mounted read-only under the staging dir instead.
+# 2. Create the dataset (if needed) mounted under the staging dir.
+# 3. Shut down configured libvirt domains / stop configured services.
+# 4. rsync old -> dataset, then verify with a dry run that nothing differs.
+# 5. Unmount the old filesystem and drop its fstab entry.
+# 6. Move the dataset to the real mountpoint and mark it migrated.
+# 7. Start the domains / services back up (always, even on failure).
+#
+# The old filesystem's data is never modified or deleted.
+
+- name: "Require a mountpoint and source UUID for migration into {{ zfs_dataset_full_name }}"
+  assert:
+    that:
+      - zfs_dataset.mountpoint is defined
+      - zfs_dataset.mountpoint not in ['none', 'legacy']
+      - zfs_dataset.migrate_from.uuid is defined
+    fail_msg: "migrate_from on {{ zfs_dataset_full_name }} needs the dataset's mountpoint and migrate_from.uuid"
+
+- name: "Set migration paths for {{ zfs_dataset_full_name }}"
+  set_fact:
+    zfs_migration_dst: "{{ zfs_migration_staging_dir }}/dst/{{ zfs_dataset_full_name }}"
+    zfs_migration_src_staging: "{{ zfs_migration_staging_dir }}/src/{{ zfs_dataset_full_name }}"
+    zfs_migration_domains: "{{ zfs_dataset.migrate_from.shutdown_domains | default([]) }}"
+    zfs_migration_services: "{{ zfs_dataset.migrate_from.stop_services | default([]) }}"
+    zfs_migration_running_domains: []
+
+- name: "Find filesystem mounted at {{ zfs_dataset.mountpoint }}"
+  become: true
+  command: "findmnt -n -o UUID,FSTYPE --mountpoint {{ zfs_dataset.mountpoint | quote }}"
+  register: zfs_migration_current
+  failed_when: false
+  changed_when: false
+
+- name: "Refuse to migrate: something other than UUID {{ zfs_dataset.migrate_from.uuid }} is mounted at {{ zfs_dataset.mountpoint }}"
+  fail:
+    msg: "Expected UUID {{ zfs_dataset.migrate_from.uuid }} (or nothing) at {{ zfs_dataset.mountpoint }}, found: {{ zfs_migration_current.stdout }}"
+  when:
+    - zfs_migration_current.stdout | length > 0
+    - zfs_migration_current.stdout.split()[0] != zfs_dataset.migrate_from.uuid
+
+- name: "Use the old filesystem where it's already mounted"
+  set_fact:
+    zfs_migration_src: "{{ zfs_dataset.mountpoint }}"
+  when: zfs_migration_current.stdout | length > 0
+
+- name: "Mount the old filesystem read-only for migration"
+  become: true
+  ansible.posix.mount:
+    path: "{{ zfs_migration_src_staging }}"
+    src: "UUID={{ zfs_dataset.migrate_from.uuid }}"
+    fstype: "{{ zfs_dataset.migrate_from.fstype | default('auto') }}"
+    opts: ro
+    state: ephemeral
+  when: zfs_migration_current.stdout | length == 0
+
+- name: "Use the staging mount of the old filesystem"
+  set_fact:
+    zfs_migration_src: "{{ zfs_migration_src_staging }}"
+  when: zfs_migration_current.stdout | length == 0
+
+- name: "Create {{ zfs_dataset_full_name }} at staging mountpoint {{ zfs_migration_dst }}"
+  become: true
+  community.general.zfs:
+    name: "{{ zfs_dataset_full_name }}"
+    state: present
+    extra_zfs_properties: "{{ zfs_dataset_properties | combine({'mountpoint': zfs_migration_dst}) }}"
+
+- name: "Copy, swap mountpoints and mark {{ zfs_dataset_full_name }} migrated"
+  block:
+    - name: "Check which libvirt domains to shut down are running"
+      become: true
+      command: "virsh domstate {{ item | quote }}"
+      register: zfs_migration_domstate
+      changed_when: false
+      loop: "{{ zfs_migration_domains }}"
+
+    - name: "Remember running libvirt domains to restart afterwards"
+      set_fact:
+        zfs_migration_running_domains: >-
+          {{ zfs_migration_domstate.results | selectattr('stdout', 'equalto', 'running') | map(attribute='item') | list }}
+
+    - name: "Shut down libvirt domains using {{ zfs_dataset.mountpoint }}"
+      become: true
+      command: "virsh shutdown {{ item | quote }}"
+      loop: "{{ zfs_migration_running_domains }}"
+
+    - name: "Wait for libvirt domains to shut off"
+      become: true
+      command: "virsh domstate {{ item | quote }}"
+      register: zfs_migration_wait
+      until: zfs_migration_wait.stdout == 'shut off'
+      retries: 60
+      delay: 5
+      changed_when: false
+      loop: "{{ zfs_migration_running_domains }}"
+
+    - name: "Stop services using {{ zfs_dataset.mountpoint }}"
+      become: true
+      systemd_service:
+        name: "{{ item }}"
+        state: stopped
+      loop: "{{ zfs_migration_services }}"
+
+    # -S keeps sparse files (e.g. qcow2 images) sparse. lost+found is ext*
+    # bookkeeping, not data.
+    - name: "Copy {{ zfs_migration_src }} into {{ zfs_dataset_full_name }} (can take a long time)"
+      become: true
+      command:
+        argv:
+          - rsync
+          - -aHAXS
+          - --numeric-ids
+          - --delete
+          - --exclude=/lost+found
+          - "{{ zfs_migration_src }}/"
+          - "{{ zfs_migration_dst }}/"
+      async: 86400
+      poll: 30
+
+    - name: "Verify {{ zfs_dataset_full_name }} matches {{ zfs_migration_src }}"
+      become: true
+      command:
+        argv:
+          - rsync
+          - -aHAXSn
+          - --numeric-ids
+          - --delete
+          - --exclude=/lost+found
+          - --itemize-changes
+          - "{{ zfs_migration_src }}/"
+          - "{{ zfs_migration_dst }}/"
+      register: zfs_migration_verify
+      changed_when: false
+      failed_when: zfs_migration_verify.rc != 0 or (zfs_migration_verify.stdout | trim | length > 0)
+
+    # state: absent both unmounts and removes the /etc/fstab entry for the
+    # mountpoint. The data on the old filesystem itself is left untouched.
+    - name: "Unmount old filesystem from {{ zfs_dataset.mountpoint }} and remove it from fstab"
+      become: true
+      ansible.posix.mount:
+        path: "{{ zfs_dataset.mountpoint }}"
+        state: absent
+
+    - name: "Unmount old filesystem staging mount"
+      become: true
+      ansible.posix.mount:
+        path: "{{ zfs_migration_src_staging }}"
+        state: unmounted
+      when: zfs_migration_src == zfs_migration_src_staging
+
+    # absent above also removes the (now empty) mountpoint directory, which
+    # zfs will recreate when it mounts the dataset there.
+    - name: "Move {{ zfs_dataset_full_name }} to {{ zfs_dataset.mountpoint }} and mark it migrated"
+      become: true
+      community.general.zfs:
+        name: "{{ zfs_dataset_full_name }}"
+        state: present
+        extra_zfs_properties: "{{ zfs_dataset_properties | combine({'vmutti:migrated': 'yes'}) }}"
+
+    - name: "Clean up empty staging directories"
+      become: true
+      command: "rmdir --ignore-fail-on-non-empty -p {{ item | quote }}"
+      changed_when: false
+      failed_when: false
+      loop:
+        - "{{ zfs_migration_dst }}"
+        - "{{ zfs_migration_src_staging }}"
+
+  always:
+    - name: "Start services stopped for migration"
+      become: true
+      systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: "{{ zfs_migration_services }}"
+
+    - name: "Start libvirt domains shut down for migration"
+      become: true
+      command: "virsh start {{ item | quote }}"
+      loop: "{{ zfs_migration_running_domains | default([]) }}"

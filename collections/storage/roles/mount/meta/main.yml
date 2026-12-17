@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: Shoshana Makinen
-  description: Formats (if needed) and mounts a host's configured disk drives on boot, by device path or filesystem label
+  description: Formats (if needed) and mounts a host's configured disk drives on boot, by device path, filesystem label or UUID
 
   license: MIT
 

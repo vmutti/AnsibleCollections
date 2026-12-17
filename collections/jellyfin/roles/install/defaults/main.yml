@@ -5,3 +5,38 @@ jellyfin_hardware_acceleration_packages:
 jellyfin_hardware_acceleration_groups:
   - video
   - render
+
+# Where Jellyfin's own persistent state lives. Everything Jellyfin writes
+# (its sqlite database, artwork/metadata cache, transcoding cache, and logs)
+# is redirected here instead of the package defaults (/var/lib/jellyfin,
+# /etc/jellyfin, /var/cache/jellyfin, /var/log/jellyfin), so it survives the
+# guest being rebuilt as long as /mnt/storage (see vmutti.storage.mount) does.
+jellyfin_storage_root: /mnt/storage/jellyfin
+jellyfin_data_dir: "{{ jellyfin_storage_root }}/data"
+jellyfin_config_dir: "{{ jellyfin_storage_root }}/config"
+jellyfin_cache_dir: "{{ jellyfin_storage_root }}/cache"
+jellyfin_log_dir: "{{ jellyfin_storage_root }}/log"
+
+# Whether to also install and start qbittorrent-nox alongside Jellyfin, for
+# pulling down media onto the same host/storage. Set false to skip it.
+jellyfin_qbittorrent_install_enabled: true
+jellyfin_qbittorrent_user: qbittorrent
+jellyfin_qbittorrent_webui_port: 8080
+
+# qBittorrent's profile directory (holds its config, including
+# qBittorrent.conf, plus its data dir - GeoDB, resume files, etc.) and
+# download directories, all kept on /mnt/storage for the same reason as
+# jellyfin_storage_root above.
+jellyfin_qbittorrent_storage_root: /mnt/storage/qbittorrent
+jellyfin_qbittorrent_downloads_dir: "{{ jellyfin_qbittorrent_storage_root }}/downloads"
+jellyfin_qbittorrent_incomplete_dir: "{{ jellyfin_qbittorrent_storage_root }}/incomplete"
+
+# jellyfin and jellyfin_qbittorrent_user are separate system users, so
+# without this, jellyfin has no permission to read qBittorrent's downloads.
+# Rather than running both daemons as the same user (which would give a
+# qBittorrent compromise write access to Jellyfin's config/DB and vice
+# versa), both users are added to this shared group and only
+# jellyfin_qbittorrent_downloads_dir is exposed to it - qBittorrent's
+# config/incomplete-download directories stay private to
+# jellyfin_qbittorrent_user.
+jellyfin_qbittorrent_media_group: media

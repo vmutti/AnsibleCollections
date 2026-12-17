@@ -1,0 +1,18 @@
+# {{ ansible_managed }}
+# Loads a ZFS pool's encryption key (from its keylocation, e.g. a key file on
+# the LUKS-encrypted root filesystem) after the pool is imported and before
+# zfs-mount.service mounts its datasets. Instance name = pool name.
+[Unit]
+Description=Load ZFS encryption key for pool %i
+DefaultDependencies=no
+After=zfs-import.target
+Before=zfs-mount.service
+Requires=zfs-import.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '[ "$(/sbin/zfs get -H -o value keystatus %i)" = available ] || /sbin/zfs load-key %i'
+
+[Install]
+WantedBy=zfs-mount.service

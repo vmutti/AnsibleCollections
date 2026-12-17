@@ -1,0 +1,19 @@
+# ZFS pools to create/manage on this host. Empty (the default) means the role
+# does nothing at all - ZFS isn't even installed. See README.md for the format.
+zfs_pools: []
+
+# Install zfs-dkms/zfsutils-linux (enabling Debian's contrib component, which
+# is where they live) before managing pools.
+zfs_install: true
+zfs_enable_debian_contrib: true
+
+# Kernel headers metapackage, so DKMS can rebuild the zfs module for future
+# kernels too, not just the running one.
+zfs_kernel_headers_package: linux-headers-amd64
+
+# Cap the ARC (ZFS's in-RAM read cache), in bytes. 0 leaves the OpenZFS
+# default. Worth setting on hypervisors so the ARC doesn't compete with guests.
+zfs_arc_max_bytes: 0
+
+# Where in-progress one-time migrations stage the new dataset / old filesystem.
+zfs_migration_staging_dir: /mnt/zfs-migrate

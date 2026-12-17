@@ -48,9 +48,174 @@
         groups: "{{ jellyfin_hardware_acceleration_groups }}"
       when: jellyfin_hardware_acceleration_enabled
 
+    # Package installation above already created the jellyfin system user
+    # (and, via its postinst, autostarted the service under the package
+    # defaults) - these directories need to exist, owned by that user,
+    # before /etc/default/jellyfin is repointed at them below.
+    - name: "Ensure Jellyfin's persistent directories exist on {{ jellyfin_storage_root }}"
+      become: true
+      file:
+        path: "{{ item }}"
+        state: directory
+        owner: jellyfin
+        group: jellyfin
+        mode: '0750'
+      loop:
+        - "{{ jellyfin_data_dir }}"
+        - "{{ jellyfin_config_dir }}"
+        - "{{ jellyfin_cache_dir }}"
+        - "{{ jellyfin_log_dir }}"
+
+    - name: "Point Jellyfin's data/config/cache/log directories at {{ jellyfin_storage_root }}"
+      become: true
+      template:
+        src: jellyfin.j2
+        dest: /etc/default/jellyfin
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart jellyfin
+
     - name: Enable and start jellyfin
       become: true
       systemd:
         name: jellyfin
         enabled: true
         state: started
+
+    - name: "Install qbittorrent-nox alongside Jellyfin"
+      when: jellyfin_qbittorrent_install_enabled
+      block:
+        - name: Install qbittorrent-nox package
+          become: true
+          apt:
+            update_cache: true
+            pkg:
+              - qbittorrent-nox
+
+        # Home is set to the storage root too (belt and suspenders alongside
+        # QBT_PROFILE below) so anything qBittorrent/Qt writes relative to
+        # $HOME also lands on /mnt/storage rather than the root filesystem.
+        - name: "Create the {{ jellyfin_qbittorrent_user }} system user"
+          become: true
+          user:
+            name: "{{ jellyfin_qbittorrent_user }}"
+            system: true
+            create_home: true
+            home: "{{ jellyfin_qbittorrent_storage_root }}"
+            shell: /usr/sbin/nologin
+
+        - name: "Create the {{ jellyfin_qbittorrent_media_group }} group shared between jellyfin and {{ jellyfin_qbittorrent_user }}"
+          become: true
+          group:
+            name: "{{ jellyfin_qbittorrent_media_group }}"
+            system: true
+
+        # Membership changes don't affect an already-running process, so both
+        # need a restart notified below - jellyfin's already started earlier
+        # in this role, and qbittorrent-nox's own "Enable and start" task
+        # further down uses state=started (a no-op if it's already running).
+        - name: "Add {{ jellyfin_qbittorrent_user }} to the {{ jellyfin_qbittorrent_media_group }} group"
+          become: true
+          user:
+            name: "{{ jellyfin_qbittorrent_user }}"
+            append: true
+            groups: "{{ jellyfin_qbittorrent_media_group }}"
+          notify: restart qbittorrent-nox
+
+        - name: "Add jellyfin to the {{ jellyfin_qbittorrent_media_group }} group"
+          become: true
+          user:
+            name: jellyfin
+            append: true
+            groups: "{{ jellyfin_qbittorrent_media_group }}"
+          notify: restart jellyfin
+
+        - name: "Ensure qBittorrent's private directories exist on {{ jellyfin_qbittorrent_storage_root }}"
+          become: true
+          file:
+            path: "{{ item }}"
+            state: directory
+            owner: "{{ jellyfin_qbittorrent_user }}"
+            group: "{{ jellyfin_qbittorrent_user }}"
+            mode: '0750'
+          loop:
+            - "{{ jellyfin_qbittorrent_storage_root }}"
+            # qbittorrent-nox --profile=<dir> (set via QBT_PROFILE below)
+            # stores qBittorrent.conf under <dir>/qBittorrent/config.
+            - "{{ jellyfin_qbittorrent_storage_root }}/qBittorrent/config"
+            - "{{ jellyfin_qbittorrent_incomplete_dir }}"
+
+        # Shared with jellyfin via jellyfin_qbittorrent_media_group instead of
+        # jellyfin_qbittorrent_user's own group - setgid (the leading '2') so
+        # anything qBittorrent finishes downloading here inherits that shared
+        # group instead of falling back to qbittorrent's primary group, and
+        # UMask=0002 on the service (see the override template below) keeps
+        # new files group-readable/writable so the setgid bit isn't undone by
+        # a restrictive default umask.
+        - name: "Ensure {{ jellyfin_qbittorrent_downloads_dir }} exists and is shared with jellyfin"
+          become: true
+          file:
+            path: "{{ jellyfin_qbittorrent_downloads_dir }}"
+            state: directory
+            owner: "{{ jellyfin_qbittorrent_user }}"
+            group: "{{ jellyfin_qbittorrent_media_group }}"
+            mode: '2770'
+
+        # One-time (per already-existing file) backfill for anything
+        # downloaded before this group existed - omitting `mode` here means
+        # only ownership is touched recursively, not file permissions.
+        - name: "Move any files already under {{ jellyfin_qbittorrent_downloads_dir }} into the shared group"
+          become: true
+          file:
+            path: "{{ jellyfin_qbittorrent_downloads_dir }}"
+            state: directory
+            group: "{{ jellyfin_qbittorrent_media_group }}"
+            recurse: true
+
+        - name: "Check whether qBittorrent.conf already exists"
+          become: true
+          stat:
+            path: "{{ jellyfin_qbittorrent_storage_root }}/qBittorrent/config/qBittorrent.conf"
+          register: jellyfin_qbittorrent_conf_stat
+
+        # Only seeds the file once - qBittorrent owns it from its first
+        # start onward (see the template's own header comment).
+        - name: "Seed qBittorrent.conf with /mnt/storage save paths"
+          become: true
+          template:
+            src: qBittorrent.conf.j2
+            dest: "{{ jellyfin_qbittorrent_storage_root }}/qBittorrent/config/qBittorrent.conf"
+            owner: "{{ jellyfin_qbittorrent_user }}"
+            group: "{{ jellyfin_qbittorrent_user }}"
+            mode: '0600'
+          when: not jellyfin_qbittorrent_conf_stat.stat.exists
+
+        - name: "Point qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service at {{ jellyfin_qbittorrent_storage_root }}"
+          become: true
+          file:
+            path: "/etc/systemd/system/qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service.d"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: "Configure qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service's profile directory"
+          become: true
+          template:
+            src: qbittorrent-nox-override.conf.j2
+            dest: "/etc/systemd/system/qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service.d/override.conf"
+            owner: root
+            group: root
+            mode: '0644'
+          notify:
+            - reload systemd
+            - restart qbittorrent-nox
+
+        - name: "Enable and start qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service"
+          become: true
+          systemd:
+            name: "qbittorrent-nox@{{ jellyfin_qbittorrent_user }}.service"
+            daemon_reload: true
+            enabled: true
+            state: started

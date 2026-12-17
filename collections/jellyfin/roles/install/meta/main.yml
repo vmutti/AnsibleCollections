@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: Shoshana Makinen
-  description: Installs Jellyfin from the official apt repository, enables the jellyfin service, and configures hardware transcoding groups
+  description: Installs Jellyfin from the official apt repository, enables the jellyfin service, configures hardware transcoding groups, and optionally installs qbittorrent-nox - all persisted on /mnt/storage
 
   license: MIT
 

@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+#
+# Debian's qbittorrent-nox@.service runs `/usr/bin/qbittorrent-nox` with no
+# arguments, so the profile directory (which holds qBittorrent.conf and its
+# data dir) has to be pointed at /mnt/storage via the QBT_PROFILE
+# environment variable instead of a --profile flag.
+[Service]
+Environment=QBT_PROFILE={{ jellyfin_qbittorrent_storage_root }}
+
+# Systemd services don't inherit a login shell's umask, and the unit's
+# default is restrictive enough that new downloads wouldn't be readable by
+# the jellyfin_qbittorrent_media_group group set on
+# jellyfin_qbittorrent_downloads_dir. 0002 keeps new files/dirs group
+# rw (dirs) / rw (files) so that directory's setgid bit actually results in
+# jellyfin being able to read finished downloads.
+UMask=0002
