@@ -89,7 +89,7 @@ Each guest is an inventory host in `libvirt_guest_group`. Its own hostvars, any 
     libvirt_network: guests
     libvirt_autostart: true
 
-Other guest keys: `uuid`, `memory_mb` (default `1024`), `vcpus` (default `1`), `arch` (default `x86_64`), `machine` (default `pc`), `boot_dev` (default `hd`), `disk_path`, `disk_format` (default `qcow2`), `disk_bus` (default `virtio`), `cdrom_path`, `network` (default `default`), `mac`, `static_ip`, `nic_model` (default `virtio`), `graphics_type` (default `vnc`), `graphics_listen` (default `0.0.0.0`), `video_model` (default `qxl`), `autostart` (default `false`), `state` (default `libvirt_guest_default_state`), `volumes` (see below).
+Other guest keys: `uuid`, `memory_mb` (default `1024`), `vcpus` (default `1`), `arch` (default `x86_64`), `machine` (default `pc`), `boot_dev` (default `hd`), `disk_path`, `disk_format` (default `qcow2`), `disk_bus` (default `virtio`), `cdrom_path`, `network` (default `default`), `mac`, `static_ip`, `nic_model` (default `virtio`), `graphics_type` (default `vnc`), `graphics_listen` (default `libvirt_graphics_listen`, i.e. `127.0.0.1`), `video_model` (default `qxl`), `autostart` (default `false`), `state` (default `libvirt_guest_default_state`), `volumes` (see below).
 
 ### Extra storage volumes
 
