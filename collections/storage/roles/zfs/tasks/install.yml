@@ -1,19 +1,37 @@
 # zfs-dkms/zfsutils-linux are in Debian's contrib component (CDDL vs GPL).
+# contrib is appended to the host's existing Debian source entries rather than
+# added as a separate source: a second entry for the same mirror/suite with
+# different options (e.g. Signed-By) makes apt refuse to update at all.
 - name: "Enable Debian contrib apt component for ZFS"
-  become: true
-  deb822_repository:
-    name: debian-contrib
-    types: deb
-    uris: http://deb.debian.org/debian
-    suites:
-      - "{{ ansible_facts.distribution_release }}"
-      - "{{ ansible_facts.distribution_release }}-updates"
-    components: contrib
-    signed_by: /usr/share/keyrings/debian-archive-keyring.gpg
-    state: present
   when:
     - zfs_enable_debian_contrib | bool
     - ansible_facts.distribution == 'Debian'
+  block:
+    - name: "Find Debian apt source files"
+      stat:
+        path: "{{ item }}"
+      register: zfs_debian_sources
+      loop:
+        - /etc/apt/sources.list
+        - /etc/apt/sources.list.d/debian.sources
+
+    # One-line format: deb[-src] [opts] <deb.debian.org mirror> <suite> <components...>
+    - name: "Add contrib to Debian entries in /etc/apt/sources.list"
+      become: true
+      replace:
+        path: /etc/apt/sources.list
+        regexp: '^(?!.*\bcontrib\b)(deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?https?://deb\.debian\.org/debian/?\s+\S+\s+.*\S)[ \t]*$'
+        replace: '\1 contrib'
+      when: zfs_debian_sources.results[0].stat.exists
+
+    # deb822 format (the default on fresh trixie installs).
+    - name: "Add contrib to Components in /etc/apt/sources.list.d/debian.sources"
+      become: true
+      replace:
+        path: /etc/apt/sources.list.d/debian.sources
+        regexp: '^(?!.*\bcontrib\b)(Components:.*\S)[ \t]*$'
+        replace: '\1 contrib'
+      when: zfs_debian_sources.results[1].stat.exists
 
 # DKMS builds the module against the running kernel's headers now, and the
 # headers metapackage keeps future kernels' headers installed so it can

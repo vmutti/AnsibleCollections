@@ -1,0 +1,210 @@
+# Settle the target values now, before ansible_host is pointed at the
+# bootstrap address below (metal_ip defaults to ansible_host).
+- name: "Work out where {{ inventory_hostname }} should end up"
+  set_fact:
+    metal_deploy_ip: "{{ metal_ip }}"
+    metal_deploy_bootstrap_ip: >-
+      {{ metal_bootstrap_ip or metal_bootstrap_ips[metal_platform] | default('') }}
+
+- name: "Check {{ inventory_hostname }}'s target settings"
+  assert:
+    that:
+      - metal_deploy_bootstrap_ip is match('^(\d{1,3}\.){3}\d{1,3}$')
+      - metal_deploy_ip is match('^(\d{1,3}\.){3}\d{1,3}$')
+      - metal_hostname is match('^[A-Za-z0-9-]{1,63}$')
+    fail_msg: >-
+      {{ inventory_hostname }} needs metal_platform set to one of
+      {{ metal_bootstrap_ips | list | join(', ') }} (or metal_bootstrap_ip
+      set), and ansible_host (or metal_ip) set to its static IPv4 address;
+      got platform={{ metal_platform }},
+      bootstrap ip={{ metal_deploy_bootstrap_ip }}, ip={{ metal_deploy_ip }},
+      hostname={{ metal_hostname }}.
+
+# Every freshly flashed machine has the same bootstrap address and, until the
+# identity step below, the same host keys, so host key checking can't work
+# for this play.
+- name: "Connect to {{ inventory_hostname }} on the bootstrap address {{ metal_deploy_bootstrap_ip }}"
+  set_fact:
+    ansible_host: "{{ metal_deploy_bootstrap_ip }}"
+    ansible_ssh_common_args: "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+- name: "Wait for the machine on {{ metal_deploy_bootstrap_ip }}"
+  wait_for_connection:
+    timeout: "{{ metal_bootstrap_timeout }}"
+
+- name: "Find the NIC the machine answered on"
+  when: not metal_interface
+  command: "ip -o -4 address show to {{ metal_deploy_bootstrap_ip }}"
+  register: metal_bootstrap_nics
+  changed_when: false
+  failed_when: metal_bootstrap_nics.stdout_lines | length == 0
+
+- name: "Settle the NIC to configure"
+  set_fact:
+    metal_deploy_interface: >-
+      {{ metal_interface or (metal_bootstrap_nics.stdout_lines | first).split()[1] }}
+
+- name: "Check the NIC to configure"
+  assert:
+    that:
+      - metal_deploy_interface is match('^[A-Za-z0-9._-]{1,15}$')
+    fail_msg: "Couldn't work out which NIC to configure (got {{ metal_deploy_interface }}); set metal_interface."
+
+# amd64 images put the bootstrap address on every wired NIC.
+- name: "Warn about other NICs holding the bootstrap address"
+  when:
+    - not metal_interface
+    - metal_bootstrap_nics.stdout_lines | length > 1
+  debug:
+    msg: >-
+      Several NICs hold {{ metal_deploy_bootstrap_ip }}; configuring
+      {{ metal_deploy_interface }}. Set metal_interface to pick another.
+      Lines: {{ metal_bootstrap_nics.stdout_lines }}
+
+- name: "Grow the root filesystem to fill the disk"
+  when: metal_grow_rootfs | bool
+  become: true
+  block:
+    - name: "Find the root partition"
+      command: findmnt --noheadings --output SOURCE /
+      register: metal_root_partition
+      changed_when: false
+
+    - name: "Find the root partition's disk and number"
+      shell: |
+        set -e
+        part={{ metal_root_partition.stdout | quote }}
+        echo "/dev/$(lsblk --noheadings --output PKNAME "$part")"
+        cat "/sys/class/block/$(basename "$part")/partition"
+      register: metal_root_layout
+      changed_when: false
+
+    # growpart exits 1 with NOCHANGE when the partition already fills the
+    # disk. On GPT it also moves the backup header to the end of the disk.
+    - name: "Grow the root partition"
+      command: "growpart {{ metal_root_layout.stdout_lines[0] }} {{ metal_root_layout.stdout_lines[1] }}"
+      register: metal_growpart
+      changed_when: metal_growpart.rc == 0
+      failed_when: metal_growpart.rc not in [0, 1]
+
+    - name: "Grow the root filesystem"
+      command: "resize2fs {{ metal_root_partition.stdout }}"
+      when: metal_growpart is changed
+
+- name: "Give the machine its own SSH host keys and machine-id"
+  when: metal_regenerate_identity | bool
+  become: true
+  shell: |
+    set -e
+    rm -f /etc/ssh/ssh_host_*
+    ssh-keygen -A
+    rm -f /etc/machine-id /var/lib/dbus/machine-id
+    systemd-machine-id-setup
+    mkdir -p /var/lib/vmutti-metal
+    touch /var/lib/vmutti-metal/identity-regenerated
+  args:
+    creates: /var/lib/vmutti-metal/identity-regenerated
+
+- name: "Set the hostname to {{ metal_hostname }}"
+  become: true
+  hostname:
+    name: "{{ metal_hostname }}"
+
+- name: "Point {{ metal_fqdn }} at the machine in /etc/hosts"
+  become: true
+  lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1\t{{ metal_fqdn }} {{ metal_hostname }}"
+
+# The image's /etc/network/interfaces still configures the build VM's NIC by
+# DHCP; a real NIC could even share its name.
+- name: "Drop the build VM's NIC from /etc/network/interfaces"
+  become: true
+  template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces
+    mode: '0644'
+
+- name: "Configure {{ metal_deploy_interface }} with {{ metal_deploy_ip }}/{{ metal_prefix }}"
+  become: true
+  template:
+    src: interface.j2
+    dest: "/etc/network/interfaces.d/{{ metal_deploy_interface }}"
+    mode: '0644'
+
+# raspi images set the bootstrap address with an ifupdown stanza; amd64
+# images with systemd-networkd (which manages nothing else) plus a oneshot
+# for DNS. ifupdown takes over from here either way.
+- name: "Check for the amd64 images' networkd bootstrap"
+  stat:
+    path: /etc/systemd/network/10-amd64-bootstrap.network
+  register: metal_networkd_bootstrap
+
+- name: "Disable the image's bootstrap network services"
+  when: metal_networkd_bootstrap.stat.exists
+  become: true
+  systemd:
+    name: "{{ item }}"
+    enabled: false
+  loop:
+    - amd64-bootstrap-dns.service
+    - systemd-networkd.service
+    - systemd-networkd.socket
+    - systemd-networkd-wait-online.service
+  failed_when: false
+
+- name: "Remove the image's bootstrap address"
+  become: true
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/network/interfaces.d/raspi-bootstrap
+    - /etc/systemd/network/10-amd64-bootstrap.network
+    - /etc/systemd/system/amd64-bootstrap-dns.service
+
+- name: "Reload systemd"
+  when: metal_networkd_bootstrap.stat.exists
+  become: true
+  systemd:
+    daemon_reload: true
+
+- name: "Configure DNS"
+  become: true
+  template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf
+    mode: '0644'
+
+- name: "Forget the machine's old host keys on the controller"
+  when: metal_forget_known_hosts | bool
+  delegate_to: localhost
+  become: false
+  known_hosts:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ [metal_deploy_ip, metal_fqdn, metal_hostname, inventory_hostname] | unique }}"
+
+# The reboot module would wait for the machine on the bootstrap address,
+# which it won't come back on, so fire and forget, then wait on the new one.
+- name: "Reboot the machine onto {{ metal_deploy_ip }}"
+  become: true
+  shell: sleep 2 && systemctl reboot
+  async: 1
+  poll: 0
+
+- name: "Connect to {{ inventory_hostname }} on {{ metal_deploy_ip }}"
+  set_fact:
+    ansible_host: "{{ metal_deploy_ip }}"
+
+- name: "Wait for the machine on {{ metal_deploy_ip }}"
+  wait_for_connection:
+    delay: 30
+    timeout: "{{ metal_reboot_timeout }}"
+
+- name: "Check the machine's hostname"
+  command: hostname
+  register: metal_running_hostname
+  changed_when: false
+  failed_when: metal_running_hostname.stdout != metal_hostname

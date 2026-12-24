@@ -1,0 +1,49 @@
+# Which kind of PackerImages image the host was flashed with, which decides
+# the bootstrap address it comes up on:
+#   raspi  debian-raspi, trinnyvale-debian-raspi, debian-raspi5,
+#          trinnyvale-debian-raspi5
+#   amd64  debian-amd64, trinnyvale-debian-amd64
+# Set it per host in the inventory (or pass -e metal_platform=...).
+metal_platform: ""
+
+# The bootstrap address of each platform's images. Keep in sync with
+# raspi_bootstrap_address in PackerImages layers/distros/debian-raspi-initial
+# and amd64_bootstrap_address in layers/distros/debian-amd64-initial.
+metal_bootstrap_ips:
+  raspi: 192.168.1.250
+  amd64: 192.168.1.251
+
+# Overrides the address metal_platform picks, when set.
+metal_bootstrap_ip: ""
+
+# Where the machine ends up: its inventory address and name by default.
+metal_ip: "{{ ansible_host }}"
+metal_prefix: 24
+metal_gateway: 192.168.1.1
+metal_dns_servers:
+  - 192.168.1.1
+metal_dns_search: []
+metal_hostname: "{{ inventory_hostname.split('.') | first }}"
+metal_fqdn: "{{ inventory_hostname }}"
+
+# The NIC to give the static address. Empty means whichever NIC the machine
+# answered on at the bootstrap address: eth0 on a Pi (raspi-firmware boots it
+# with net.ifnames=0), and something hardware-dependent such as enp3s0 or
+# eno1 on a PC.
+metal_interface: ""
+
+# Grow the root (last) partition and filesystem to fill the SD card or SSD.
+metal_grow_rootfs: true
+
+# Give the machine its own SSH host keys and machine-id instead of the ones
+# every machine flashed from the same image shares.
+metal_regenerate_identity: true
+
+# Remove the controller's known_hosts entries for the machine's address and
+# names, since its host keys are about to change.
+metal_forget_known_hosts: true
+
+# Seconds to wait for the machine on the bootstrap address, and to come back
+# on its own address after the reboot (a Pi is slow to boot).
+metal_bootstrap_timeout: 600
+metal_reboot_timeout: 900

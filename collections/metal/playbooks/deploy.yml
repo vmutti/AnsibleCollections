@@ -1,0 +1,28 @@
+# Deploy a freshly flashed PackerImages bare-metal image (a Raspberry Pi
+# image such as trinnyvale-debian-raspi[5], or an x86-64 one such as
+# trinnyvale-debian-amd64) onto the machine it was flashed for:
+#
+#   ansible-playbook vmutti.metal.deploy -e metal_host=<inventory hostname>
+#
+# The host needs metal_platform (raspi or amd64) set in the inventory, and
+# the machine must be up on that platform's bootstrap address. Deploy one
+# machine per platform at a time: they all boot onto the same address.
+- name: Check which machine is being deployed
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check metal_host names a host in the inventory
+      assert:
+        that:
+          - metal_host is defined
+          - metal_host in groups['all']
+        fail_msg: >-
+          Pass the inventory hostname of the machine being deployed, e.g.
+          -e metal_host=node1.prod.Trinnyvale.local.vmutti.com
+          (got {{ metal_host | default('nothing') }}).
+
+- name: Deploy {{ metal_host }}
+  hosts: "{{ metal_host }}"
+  gather_facts: false
+  roles:
+    - vmutti.metal.deploy

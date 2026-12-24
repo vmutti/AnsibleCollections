@@ -1,0 +1,8 @@
+# {{ ansible_managed }} (vmutti.metal.deploy)
+# The image's installer stanza named the build VM's NIC; interfaces are
+# configured in /etc/network/interfaces.d/.
+
+source /etc/network/interfaces.d/*
+
+auto lo
+iface lo inet loopback

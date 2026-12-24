@@ -1,0 +1,5 @@
+# {{ ansible_managed }} (vmutti.metal.deploy)
+allow-hotplug {{ metal_deploy_interface }}
+iface {{ metal_deploy_interface }} inet static
+    address {{ metal_deploy_ip }}/{{ metal_prefix }}
+    gateway {{ metal_gateway }}

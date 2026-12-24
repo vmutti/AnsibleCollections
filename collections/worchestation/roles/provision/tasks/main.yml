@@ -72,6 +72,9 @@
     
     - role: vmutti.kind.install
       tags: ['tools','infra','k8s','kind']
+
+    - role: vmutti.k3s.install
+      tags: ['tools','infra','k8s','k3s']
     
     - role: vmutti.golang.install
       tags: ['tools','development','golang']

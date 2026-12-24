@@ -1,0 +1,7 @@
+# {{ ansible_managed }} (vmutti.metal.deploy)
+{% if metal_dns_search %}
+search {{ metal_dns_search | join(' ') }}
+{% endif %}
+{% for server in metal_dns_servers %}
+nameserver {{ server }}
+{% endfor %}

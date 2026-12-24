@@ -1,7 +1,7 @@
 namespace: vmutti
 name: worchestation
 
-version: 1.0.13
+version: 1.0.14
 
 readme: README.md
 
@@ -20,7 +20,7 @@ dependencies:
   vmutti.virtualbox_guest: '>=1.0.0'
   vmutti.libvirt: '>=1.0.0'
   vmutti.libvirt_guest: '>=1.0.0'
-  vmutti.storage: '>=1.0.3'
+  vmutti.storage: '>=1.0.0'
   vmutti.users: '>=1.0.0'
   vmutti.zsh: '>=1.0.0'
   vmutti.tmux: '>=1.0.0'
@@ -36,6 +36,7 @@ dependencies:
   vmutti.kubectl: '>=1.0.0'
   vmutti.golang: '>=1.0.0'
   vmutti.kind: '>=1.0.0'
+  vmutti.k3s: '>=1.0.0'
   vmutti.autochrome: '>=1.0.0'
   vmutti.mitmproxy: '>=1.0.0'
   vmutti.kali: '>=1.0.0'

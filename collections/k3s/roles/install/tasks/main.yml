@@ -1,0 +1,59 @@
+- name: "Install k3s if necessary"
+  when: "'host_install_k3s' in group_names"
+  block:
+    - name: "Determine the k3s release assets for {{ ansible_architecture }}"
+      set_fact:
+        k3s_asset: "{{ k3s_arch_assets[ansible_architecture] }}"
+        k3s_release_url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}"
+
+    - name: "Install the k3s {{ k3s_version }} binary"
+      become: true
+      get_url:
+        url: "{{ k3s_release_url }}/{{ k3s_asset.binary }}"
+        checksum: "sha256:{{ k3s_release_url }}/{{ k3s_asset.checksums }}"
+        dest: /usr/local/bin/k3s
+        mode: '0755'
+        force: true
+      register: k3s_binary
+
+    - name: "Create the k3s install script directory"
+      become: true
+      file:
+        path: "{{ k3s_install_script_path | dirname }}"
+        state: directory
+        mode: '0755'
+
+    # The install script from the release's own tag, rather than get.k3s.io,
+    # so it matches the binary.
+    - name: "Download the k3s {{ k3s_version }} install script"
+      become: true
+      get_url:
+        url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+        dest: "{{ k3s_install_script_path }}"
+        mode: '0755'
+        force: true
+      register: k3s_install_script
+
+    - name: "Check whether the k3s install script has already run"
+      stat:
+        path: /usr/local/bin/k3s-uninstall.sh
+      register: k3s_uninstall_script
+
+    # Uses the binary installed above and sets up the k3s systemd unit,
+    # kubectl/crictl/ctr symlinks and the killall/uninstall scripts, but
+    # leaves k3s disabled and stopped: which nodes become servers or agents,
+    # and with what token, is decided when the cluster is bootstrapped (by
+    # re-running this script with K3S_URL/K3S_TOKEN or server flags).
+    - name: "Install k3s without enabling or starting it"
+      become: true
+      command: "{{ k3s_install_script_path }}"
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_SKIP_DOWNLOAD: "true"
+        INSTALL_K3S_SKIP_ENABLE: "true"
+        INSTALL_K3S_SKIP_START: "true"
+        INSTALL_K3S_SKIP_SELINUX_RPM: "true"
+      when: >-
+        k3s_binary is changed
+        or k3s_install_script is changed
+        or not k3s_uninstall_script.stat.exists

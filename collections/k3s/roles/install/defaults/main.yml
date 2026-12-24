@@ -1,0 +1,18 @@
+# k3s release to install (a tag from https://github.com/k3s-io/k3s/releases).
+k3s_version: v1.37.4+k3s1
+
+# Where install.sh is kept so a later bootstrap can re-run it as server or
+# agent without fetching anything.
+k3s_install_script_path: /usr/local/share/k3s/install.sh
+
+# Release asset and checksum file for each ansible_architecture.
+k3s_arch_assets:
+  x86_64:
+    binary: k3s
+    checksums: sha256sum-amd64.txt
+  aarch64:
+    binary: k3s-arm64
+    checksums: sha256sum-arm64.txt
+  armv7l:
+    binary: k3s-armhf
+    checksums: sha256sum-arm.txt
