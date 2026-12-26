@@ -1,0 +1,6 @@
+- name: restart smbd
+  become: true
+  systemd:
+    name: smbd
+    daemon_reload: true
+    state: restarted

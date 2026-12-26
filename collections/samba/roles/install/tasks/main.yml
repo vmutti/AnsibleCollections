@@ -1,0 +1,127 @@
+- name: "Install and configure Samba if necessary"
+  when: "'host_install_samba' in group_names"
+  become: true
+  block:
+    - name: "Validate share definitions"
+      assert:
+        that:
+          - samba_share.name is match('^[A-Za-z0-9][A-Za-z0-9_-]*$')
+          - samba_share.name | lower not in ['global', 'homes', 'printers']
+          - samba_share.path is match('^' ~ (samba_storage_mount | regex_escape) ~ '/[A-Za-z0-9_./-]+$')
+          - "'..' not in samba_share.path"
+        fail_msg: >-
+          Share {{ samba_share }} needs a simple name, and a path under
+          {{ samba_storage_mount }}.
+      loop: "{{ samba_shares }}"
+      loop_control:
+        loop_var: samba_share
+        label: "{{ samba_share.name | default('(unnamed)') }}"
+
+    - name: "Check that {{ samba_storage_mount }} is mounted"
+      command:
+        argv:
+          - mountpoint
+          - "{{ samba_storage_mount }}"
+      changed_when: false
+      check_mode: false
+
+    # Before Samba is installed, because the package starts smbd with its
+    # stock configuration straight away.
+    - name: "Configure the host firewall"
+      when: samba_firewall_enabled | bool
+      block:
+        - name: Install nftables
+          apt:
+            update_cache: true
+            pkg:
+              - nftables
+
+        - name: Configure firewall rules
+          template:
+            src: nftables.conf.j2
+            dest: /etc/nftables.conf
+            owner: root
+            group: root
+            mode: '0644'
+            validate: nft -c -f %s
+          register: samba_firewall_config
+
+        - name: Enable and load firewall rules
+          systemd:
+            name: nftables
+            enabled: true
+            state: "{{ samba_firewall_config is changed | ternary('reloaded', 'started') }}"
+
+    - name: Install Samba
+      apt:
+        update_cache: true
+        install_recommends: false
+        pkg:
+          - samba
+          - smbclient
+
+    - name: "Create the {{ samba_group }} group"
+      group:
+        name: "{{ samba_group }}"
+        gid: "{{ samba_group_gid }}"
+
+    # setgid, so everything created in a share stays in samba_group.
+    - name: Create share directories
+      file:
+        path: "{{ samba_share.path }}"
+        state: directory
+        owner: root
+        group: "{{ samba_group }}"
+        mode: '2770'
+      loop: "{{ samba_shares }}"
+      loop_control:
+        loop_var: samba_share
+        label: "{{ samba_share.name }}"
+
+    - name: Configure Samba
+      template:
+        src: smb.conf.j2
+        dest: /etc/samba/smb.conf
+        owner: root
+        group: root
+        mode: '0644'
+        validate: testparm -s %s
+      notify: restart smbd
+
+    - name: Create the smbd service override directory
+      file:
+        path: /etc/systemd/system/smbd.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: "Only start smbd when {{ samba_storage_mount }} is mounted"
+      copy:
+        dest: /etc/systemd/system/smbd.service.d/storage.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          # Managed by vmutti.samba.install
+          [Unit]
+          RequiresMountsFor={{ samba_storage_mount }}
+      notify: restart smbd
+
+    - name: Enable and start smbd
+      systemd:
+        name: smbd
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    # NetBIOS name service is only needed by SMB1-era clients.
+    - name: Collect service facts
+      service_facts:
+
+    - name: Stop and disable nmbd
+      systemd:
+        name: nmbd
+        enabled: false
+        state: stopped
+      when: "'nmbd.service' in ansible_facts.services"

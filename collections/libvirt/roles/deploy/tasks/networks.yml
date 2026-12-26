@@ -118,6 +118,22 @@
     loop_var: libvirt_net
     label: "{{ libvirt_net.name }}"
 
+# virt_net's "define" leaves a network that already exists untouched, so on its
+# own it would never add a new guest's reservation. "modify" adds or updates a
+# single reservation, in both the saved and the running network, without
+# interrupting other guests. It compares MACs literally, and libvirt stores
+# them in lowercase.
+- name: Add guest static-IP reservations to existing libvirt networks
+  community.libvirt.virt_net:
+    uri: "{{ libvirt_uri }}"
+    command: modify
+    name: "{{ reservation.network }}"
+    xml: "<host mac='{{ reservation.mac | lower }}' name='{{ reservation.name }}' ip='{{ reservation.ip }}'/>"
+  loop: "{{ libvirt_net_guest_dhcp_hosts }}"
+  loop_control:
+    loop_var: reservation
+    label: "{{ reservation.name }}"
+
 - name: Set libvirt network autostart
   community.libvirt.virt_net:
     uri: "{{ libvirt_uri }}"

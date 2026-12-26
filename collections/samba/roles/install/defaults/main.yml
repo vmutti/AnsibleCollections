@@ -1,0 +1,30 @@
+# Networks allowed to connect to SMB (TCP 445), enforced twice: by the host
+# firewall below and by Samba's own "hosts allow". Empty by default, so nothing
+# but the host itself can connect until inventory says otherwise.
+samba_allowed_networks: []
+
+# Networks allowed to connect to SSH. Left open by default so that turning the
+# firewall on can't lock anyone out; narrow it to wherever you administer from.
+samba_ssh_allowed_networks:
+  - 0.0.0.0/0
+
+# Whether to manage /etc/nftables.conf (default-deny inbound, apart from the
+# two lists above). Set false if something else manages the host's firewall.
+samba_firewall_enabled: true
+
+# The mounted volume that shares live on (see vmutti.storage.mount). The role
+# refuses to continue, and smbd refuses to start, if it isn't mounted, so files
+# can't silently land on the root disk instead.
+samba_storage_mount: /mnt/storage
+
+# Every Samba user belongs to this group, and it owns every share directory.
+# The gid is pinned so files on the volume keep their group if the host is
+# rebuilt and the volume is reattached.
+samba_group: samba-users
+samba_group_gid: 3000
+
+# Shares to publish. Keys: name and path (required; path must be under
+# samba_storage_mount), comment, read_only (default false), valid_users
+# (default: everyone in samba_group), write_list (users who may write even if
+# read_only is true).
+samba_shares: []

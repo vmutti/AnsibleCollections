@@ -1,0 +1,50 @@
+# Managed by vmutti.samba.install - local changes will be overwritten.
+# Add shares through samba_shares in the Ansible inventory instead.
+
+[global]
+   server role = standalone server
+   server string = %h
+   log file = /var/log/samba/log.%m
+   max log size = 1000
+   # Records successful and failed logins.
+   log level = 1 auth_audit:3
+
+   # Named accounts only: no guests, no anonymous browsing.
+   map to guest = never
+   restrict anonymous = 2
+   ntlm auth = ntlmv2-only
+
+   # SMB 3.1.1 only, always signed and encrypted.
+   server min protocol = SMB3_11
+   server signing = mandatory
+   server smb encrypt = required
+
+   # Direct SMB over TCP 445 only, no NetBIOS.
+   disable netbios = yes
+   smb ports = 445
+   hosts allow = 127.0.0.1 ::1 {{ samba_allowed_networks | join(' ') }}
+   hosts deny = ALL
+
+   # Shares come from this file only, and this isn't a print server.
+   usershare max shares = 0
+   load printers = no
+   printing = bsd
+   printcap name = /dev/null
+   disable spoolss = yes
+{% for samba_share in samba_shares %}
+
+[{{ samba_share.name }}]
+{% if samba_share.comment is defined %}
+   comment = {{ samba_share.comment }}
+{% endif %}
+   path = {{ samba_share.path }}
+   valid users = {{ samba_share.valid_users | default(['@' ~ samba_group]) | join(' ') }}
+   read only = {{ samba_share.read_only | default(false) | bool | ternary('yes', 'no') }}
+{% if samba_share.write_list is defined %}
+   write list = {{ samba_share.write_list | join(' ') }}
+{% endif %}
+   create mask = 0660
+   force create mode = 0660
+   directory mask = 2770
+   force directory mode = 2770
+{% endfor %}

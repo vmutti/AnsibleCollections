@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: Shoshana Makinen
+  description: Installs a hardened standalone Samba server that shares directories on a mounted volume, behind a default-deny firewall
+
+  license: MIT
+
+  min_ansible_version: 2.1
+
+  galaxy_tags: []
+
+dependencies: []

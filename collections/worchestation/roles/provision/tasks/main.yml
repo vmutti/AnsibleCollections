@@ -93,3 +93,6 @@
 
     - role: vmutti.jellyfin.install
       tags: ['tools','media','jellyfin']
+
+    - role: vmutti.samba.install
+      tags: ['tools','samba']

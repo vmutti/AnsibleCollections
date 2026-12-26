@@ -1,10 +1,14 @@
 # vmutti.samba
 
-Not yet wrapped as an Ansible role: `install.sh` installs Samba, and if `~/configs/samba/config.tar.gz` exists, restores it (including any backed-up `smb.conf` and `users.backup.tdb` password database).
+Installs a standalone Samba file server and publishes the shares listed in inventory.
 
-## Usage
+## Roles
 
-Run `install.sh` on the target host (for example, via Ansible's `script` module) as a user that can `sudo`.
+- [install](roles/install/README.md) — installs and configures Samba, its shares and the host firewall
+
+## install.sh
+
+The older `install.sh` is separate from the role: it installs Samba and restores a backed-up `~/configs/samba/config.tar.gz`. Don't run it on a host managed by the role, since it overwrites `smb.conf`.
 
 ## License
 

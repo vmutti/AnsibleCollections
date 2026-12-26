@@ -1,0 +1,28 @@
+#!/usr/sbin/nft -f
+# Managed by vmutti.samba.install - local changes will be overwritten.
+
+# Declare then delete, so reloading replaces this table and nothing else.
+table inet samba_host
+delete table inet samba_host
+
+table inet samba_host {
+  chain input {
+    type filter hook input priority filter; policy drop;
+
+    iif "lo" accept
+    ct state established,related accept
+    ct state invalid drop
+    meta l4proto { icmp, ipv6-icmp } accept
+    udp sport 67 udp dport 68 accept comment "DHCP"
+{% if samba_ssh_allowed_networks %}
+    ip saddr { {{ samba_ssh_allowed_networks | join(', ') }} } tcp dport 22 accept comment "SSH"
+{% endif %}
+{% if samba_allowed_networks %}
+    ip saddr { {{ samba_allowed_networks | join(', ') }} } tcp dport 445 accept comment "SMB"
+{% endif %}
+  }
+
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}
